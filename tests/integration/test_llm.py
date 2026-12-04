@@ -2468,9 +2468,17 @@ class TestLlmIntegration:
                         },
                     },
                 )
-                ws_history = messages_to_dicts(
-                    [UserMessage([TextPart("Inspect"), ImagePart(url=file_reference)])]
-                )
+                ws_history = [
+                    {"role": "system", "content": "BASE"},
+                    {"role": "system", "content": "EXTRA_TURN_1"},
+                    *messages_to_dicts(
+                        [
+                            UserMessage(
+                                [TextPart("Inspect"), ImagePart(url=file_reference)]
+                            )
+                        ]
+                    ),
+                ]
                 try:
                     if isinstance(ws_provider, CodexOAuthProvider):
                         await ws_provider.ensure_authenticated()
@@ -2487,6 +2495,7 @@ class TestLlmIntegration:
                     ]
                     assert "".join(chunks) == large_text
                     assert "websocket_connection_options" not in ws_submissions[0]
+                    assert ws_submissions[0]["instructions"] == "BASE\n\nEXTRA_TURN_1"
                     assert ws_submissions[0]["input"][0]["content"] == [
                         {"type": "input_text", "text": "Inspect"},
                         {
@@ -2494,6 +2503,7 @@ class TestLlmIntegration:
                             "image_url": f"data:image/png;base64,{encoded}",
                         },
                     ]
+                    ws_history[1] = {"role": "system", "content": "EXTRA_TURN_2"}
                     ws_history.extend(
                         [
                             {"role": "assistant", "content": large_text},
@@ -2509,6 +2519,7 @@ class TestLlmIntegration:
                     )
                     assert ws_submissions[2] == ws_submissions[3]
                     assert ws_submissions[1]["previous_response_id"] == "ws-response-0"
+                    assert ws_submissions[1]["instructions"] == "BASE\n\nEXTRA_TURN_2"
                     assert ws_submissions[1]["input"] == [
                         {
                             "role": "user",
@@ -2516,6 +2527,7 @@ class TestLlmIntegration:
                         }
                     ]
                     assert "previous_response_id" not in ws_submissions[2]
+                    assert ws_submissions[2]["instructions"] == "BASE\n\nEXTRA_TURN_2"
                     assert ws_submissions[2]["input"] == [
                         *ws_submissions[0]["input"],
                         {
@@ -2524,6 +2536,7 @@ class TestLlmIntegration:
                         },
                         *ws_submissions[1]["input"],
                     ]
+                    ws_history[1] = {"role": "system", "content": "EXTRA_TURN_3"}
                     ws_history.extend(
                         [
                             {"role": "assistant", "content": "continued"},
@@ -2535,6 +2548,7 @@ class TestLlmIntegration:
                     ]
                     assert len(ws_submissions) == 5
                     assert ws_submissions[4]["previous_response_id"] == "ws-response-3"
+                    assert ws_submissions[4]["instructions"] == "BASE\n\nEXTRA_TURN_3"
                     assert ws_submissions[4]["input"] == [
                         {
                             "role": "user",
@@ -2559,8 +2573,9 @@ class TestLlmIntegration:
                     assert len(ws_submissions) == 5
                     assert json.dumps(ws_history) == saved_history
                     without_file = [
-                        {**ws_history[0], "content": [ws_history[0]["content"][0]]},
-                        *ws_history[1:],
+                        *ws_history[:2],
+                        {**ws_history[2], "content": [ws_history[2]["content"][0]]},
+                        *ws_history[3:],
                     ]
                     assert [
                         chunk async for chunk in ws_provider.chat(without_file)

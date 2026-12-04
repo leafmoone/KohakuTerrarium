@@ -535,7 +535,7 @@ class TestSessionIdHeaderGating:
 
 
 async def _http_turn(
-    tools=None, usage=None, *, response_fields=None
+    tools=None, usage=None, *, response_fields=None, messages=None
 ) -> tuple[dict, dict]:
     """Run one Codex HTTP turn through the real SDK; return (request body, usage)."""
     bodies = []
@@ -557,7 +557,9 @@ async def _http_turn(
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond))
     )
     try:
-        async for _ in p.chat([{"role": "user", "content": "hi"}], tools=tools):
+        async for _ in p.chat(
+            messages or [{"role": "user", "content": "hi"}], tools=tools
+        ):
             pass
     finally:
         await p.close()
@@ -593,6 +595,33 @@ class TestHttpToolsField:
         )
         assert [t["name"] for t in body["tools"]] == ["lookup"]
         assert body["tools"][0]["type"] == "function"
+
+    async def test_multiple_system_messages_join_into_instructions(self):
+        body, _ = await _http_turn(
+            messages=[
+                {"role": "system", "content": "BASE"},
+                {"role": "system", "content": "EXTRA"},
+                {"role": "system", "content": "   "},
+                {"role": "user", "content": "hi"},
+            ]
+        )
+        assert body["instructions"] == "BASE\n\nEXTRA"
+
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            [{"role": "user", "content": "hi"}],
+            [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
+            [{"role": "system", "content": "  \n "}, {"role": "user", "content": "hi"}],
+            [{"role": "system", "content": None}, {"role": "user", "content": "hi"}],
+            [{"role": "system"}, {"role": "user", "content": "hi"}],
+        ],
+    )
+    async def test_missing_or_blank_system_messages_fall_back_to_default_instructions(
+        self, messages
+    ):
+        body, _ = await _http_turn(messages=messages)
+        assert body["instructions"] == "You are a helpful assistant."
 
     async def test_function_tools_are_sent_non_strict(self):
         body, _ = await _http_turn(tools=[_BOOK_ROOM])
@@ -1224,10 +1253,11 @@ class TestWebsocketMode:
         p._client = _FakeWSClient()
         return p
 
-    async def _drive(self, provider):
+    async def _drive(self, provider, messages=None):
         chunks = []
         async for chunk in provider._raw_stream_chat(
-            [
+            messages
+            or [
                 {"role": "system", "content": "SYS"},
                 {"role": "user", "content": "hi"},
             ]
@@ -1276,6 +1306,22 @@ class TestWebsocketMode:
 
         sent = p._client.responses.connection.sent[0]
         assert sent["reasoning"] == {"effort": "low", "mode": "pro"}
+
+    async def test_ws_joins_multiple_system_messages_into_instructions(self):
+        p = self._provider()
+        p._client.responses.connection.scripts = [[_ws_completed()]]
+
+        await self._drive(
+            p,
+            messages=[
+                {"role": "system", "content": "BASE"},
+                {"role": "system", "content": "EXTRA"},
+                {"role": "user", "content": "hi"},
+            ],
+        )
+
+        sent = p._client.responses.connection.sent[0]
+        assert sent["instructions"] == "BASE\n\nEXTRA"
 
     async def test_connect_failure_falls_back_to_http(self):
         p = self._provider()

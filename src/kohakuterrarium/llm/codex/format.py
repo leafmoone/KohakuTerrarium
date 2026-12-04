@@ -12,6 +12,22 @@ from kohakuterrarium.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def extract_instructions(
+    messages: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Split system messages into a joined instructions string and remaining input messages."""
+    system_parts: list[str] = []
+    input_messages: list[dict[str, Any]] = []
+    for msg in messages:
+        if msg.get("role") == "system":
+            text = _system_text(msg.get("content", ""))
+            if text.strip():
+                system_parts.append(text)
+        else:
+            input_messages.append(msg)
+    return "\n\n".join(system_parts), input_messages
+
+
 def to_responses_input(
     messages: list[dict[str, Any]],
     *,
@@ -211,6 +227,21 @@ def _image_url_value(image_url: Any) -> str:
     if isinstance(image_url, dict):
         return image_url.get("url", "") or ""
     return ""
+
+
+def _system_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(
+        text
+        for part in content
+        if isinstance(part, dict)
+        and part.get("type") == "text"
+        and isinstance((text := part.get("text")), str)
+        and text
+    )
 
 
 def _content_text(content: Any, *, assistant: bool = False) -> str:

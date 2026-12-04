@@ -15,6 +15,7 @@ from kohakuterrarium.errors import MediaReferenceError
 from kohakuterrarium.llm.media import artifacts as artifact_resolve
 from kohakuterrarium.llm.codex.format import (
     _resolve_artifact_url,
+    extract_instructions,
     fix_tool_call_pairing,
     maybe_capture_stream_rate_limit,
     to_responses_input,
@@ -594,3 +595,62 @@ class TestUserItemEdgeCases:
         assert "[assistant multimodal content: 1 image(s)]" in (
             out[0]["content"][0]["text"]
         )
+
+
+class TestExtractInstructions:
+    def test_joins_multiple_system_messages_in_order(self):
+        instructions, rest = extract_instructions(
+            [
+                {"role": "system", "content": "BASE"},
+                {"role": "system", "content": "GUIDANCE"},
+                {"role": "user", "content": "hello"},
+                {"role": "system", "content": "MEMORY"},
+            ]
+        )
+        assert instructions == "BASE\n\nGUIDANCE\n\nMEMORY"
+        assert rest == [{"role": "user", "content": "hello"}]
+
+    def test_ignores_blank_and_none_system_messages(self):
+        instructions, rest = extract_instructions(
+            [
+                {"role": "system", "content": "BASE"},
+                {"role": "system", "content": "   \n  "},
+                {"role": "system", "content": None},
+                {"role": "user", "content": "hi"},
+            ]
+        )
+        assert instructions == "BASE"
+        assert rest == [{"role": "user", "content": "hi"}]
+
+    def test_extracts_text_parts_from_list_system_content(self):
+        instructions, rest = extract_instructions(
+            [
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "PART1",
+                            "cache_control": {"type": "ephemeral"},
+                        },
+                        {"type": "text", "text": None},
+                        {"type": "text", "text": "PART2"},
+                    ],
+                },
+                {
+                    "role": "system",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": "https://x/i.png"}},
+                        {"type": "input_text", "text": "IGNORED_NATIVE_BLOCK"},
+                    ],
+                },
+                {"role": "user", "content": "q"},
+            ]
+        )
+        assert instructions == "PART1\nPART2"
+        assert rest == [{"role": "user", "content": "q"}]
+
+    def test_returns_empty_string_when_no_system_messages(self):
+        instructions, rest = extract_instructions([{"role": "user", "content": "hi"}])
+        assert instructions == ""
+        assert rest == [{"role": "user", "content": "hi"}]
