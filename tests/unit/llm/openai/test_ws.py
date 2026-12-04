@@ -215,6 +215,39 @@ class TestBuildWsRequest:
             {"role": "user", "content": [{"type": "input_text", "text": "hi"}]}
         ]
 
+    def test_joins_multiple_system_messages_and_ignores_blank_ones(self):
+        provider = make_provider()
+        event, items = build_ws_request(
+            provider,
+            [
+                {"role": "system", "content": "BASE"},
+                {"role": "system", "content": "EXTRA"},
+                {"role": "system", "content": "  \n "},
+                {"role": "user", "content": "hi"},
+            ],
+            None,
+            {},
+        )
+
+        assert event["instructions"] == "BASE\n\nEXTRA"
+        assert items == [
+            {"role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+        ]
+
+    def test_omits_instructions_when_all_system_messages_are_blank(self):
+        provider = make_provider()
+        event, _ = build_ws_request(
+            provider,
+            [
+                {"role": "system", "content": "   "},
+                {"role": "user", "content": "hi"},
+            ],
+            None,
+            {},
+        )
+
+        assert "instructions" not in event
+
 
 class TestProviderWebsocketMode:
     async def test_receives_event_larger_than_one_mib_with_real_sdk(self):
